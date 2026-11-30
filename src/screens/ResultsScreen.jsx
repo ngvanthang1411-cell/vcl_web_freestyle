@@ -239,7 +239,7 @@ export default function ResultsScreen({
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-xl border border-accent/40 bg-accent/[0.06] p-3 text-center">
               <p className="truncate text-xs font-bold text-accent-lighter">
-                @{result.handle || 'Player1'}
+                @{result.handle || 'NguoiChoi1'}
               </p>
               <p className="mt-1 font-mono text-xl font-extrabold text-content tnum">
                 {result.p1MachineScore ?? 0}
@@ -251,7 +251,7 @@ export default function ResultsScreen({
             </div>
             <div className="rounded-xl border border-secondary/40 bg-secondary/[0.06] p-3 text-center">
               <p className="truncate text-xs font-bold text-secondary">
-                @{result.opponent || 'Player2'}
+                @{result.opponent || 'NguoiChoi2'}
               </p>
               <p className="mt-1 font-mono text-xl font-extrabold text-content tnum">
                 {result.p2MachineScore ?? 0}

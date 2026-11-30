@@ -254,13 +254,22 @@ export default function App() {
   const handleComplete = useCallback(
     (raw) => {
       const { score: _ignored, ...rest } = raw;
+      const timingRatio =
+        (rest.vocalOnsets ?? 0) > 0
+          ? (rest.onBeatRatio ?? 0)
+          : rest.wordsHit > 0
+            ? (rest.perfectHits ?? 0) / rest.wordsHit
+            : 0;
       const { score } = computeHypeScore({
         durationSeconds: rest.durationSeconds,
         targetSeconds: rest.targetSeconds,
         wordsShown: rest.wordsShown,
         wordsHit: rest.wordsHit,
-        timingRatio:
-          rest.wordsHit > 0 ? (rest.perfectHits ?? 0) / rest.wordsHit : 0,
+        timingRatio,
+        reactionBonusRatio: rest.reactionBonusRatio ?? 0,
+        vocalOnsets: rest.vocalOnsets ?? 0,
+        voiceScored: Boolean(rest.voiceScored),
+        speechSupported: rest.speechSupported !== false,
         completed: rest.completed,
         practiceMode: rest.practiceMode,
       });

@@ -463,7 +463,7 @@ export default function VoteScreen({
                     onChange={() => setReportReason(r.id)}
                     className="accent-[#F78501]"
                   />
-                  <span>{locale === 'vi' ? r.vi : r.en}</span>
+                  <span>{r.vi}</span>
                 </label>
               ))}
             </div>

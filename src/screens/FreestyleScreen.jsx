@@ -11,7 +11,11 @@ import StageCanvas from '../components/StageCanvas';
 import { useT } from '../i18n/LanguageContext';
 import { snapToBarBeats } from '../lib/beatGrid';
 import { resolveRoundBars } from '../lib/rhymeEngine';
-import { calculateMachineScore, isSpeechRecognitionSupported } from '../lib/speechMatcher';
+import {
+  calculateMachineScore,
+  checkVoiceScoringSupport,
+  isSpeechRecognitionSupported,
+} from '../lib/speechMatcher';
 import { BUTTON_HOVER, BUTTON_TAP, SPRING_SMOOTH, SPRING_SNAPPY } from '../lib/motion';
 
 function formatBeatInterval(seconds, bpm) {
@@ -63,7 +67,15 @@ export default function FreestyleScreen({
   const wordLogRef = useRef([]);
   const tuRoiMapRef = useRef(new Map());
   const speechOkRef = useRef(isSpeechRecognitionSupported());
+  const vocalStatsRef = useRef({
+    totalOnsets: 0,
+    onBeatOnsets: 0,
+    onBeatRatio: 0,
+    reactionSum: 0,
+    reactionCount: 0,
+  });
   const autoStartedRef = useRef(false);
+  const voiceCompat = useMemo(() => checkVoiceScoringSupport(), []);
 
   const {
     prepare,
@@ -95,8 +107,8 @@ export default function FreestyleScreen({
     return settings.duration || 60;
   }, [settings.bars, settings.duration, roundBars, effectiveBpm]);
 
-  const player1Handle = settings.handle || user?.socialHandle || 'Player1';
-  const player2Handle = settings.opponent || 'Player2';
+  const player1Handle = settings.handle || user?.socialHandle || 'NguoiChoi1';
+  const player2Handle = settings.opponent || 'NguoiChoi2';
 
   /* ------------------------------------------------------------- cleanup */
 
@@ -148,6 +160,13 @@ export default function FreestyleScreen({
         ? calculateMachineScore(p2Hits, p2Items.length)
         : 0;
 
+      const vStats = vocalStatsRef.current;
+      const reactionBonusRatio =
+        vStats.reactionCount > 0 ? vStats.reactionSum / vStats.reactionCount : 0;
+
+      // Ensure all microphone/camera MediaStreamTracks are released immediately
+      resetRecorder();
+
       onComplete({
         beatId: beat?.id ?? null,
         beatTitle: beat?.title ?? null,
@@ -164,6 +183,11 @@ export default function FreestyleScreen({
         wordsHit: hitCount,
         wordsMissed: Math.max(0, totalWords - hitCount),
         perfectHits: hitsOnBeat,
+        vocalOnsets: vStats.totalOnsets,
+        onBeatOnsets: vStats.onBeatOnsets,
+        onBeatRatio: vStats.onBeatRatio,
+        reactionBonusRatio,
+        voiceScored: true,
         machineScore,
         p1WordsTotal: p1Items.length,
         p1WordsHit: p1Hits,
@@ -195,6 +219,7 @@ export default function FreestyleScreen({
       player2Handle,
       practiceMode,
       recorderState,
+      resetRecorder,
       roundBars,
       settings.battleMode,
       settings.difficulty,
@@ -272,6 +297,13 @@ export default function FreestyleScreen({
     tuRoiMapRef.current.clear();
     rapStartAudioSecRef.current = null;
     speechOkRef.current = isSpeechRecognitionSupported();
+    vocalStatsRef.current = {
+      totalOnsets: 0,
+      onBeatOnsets: 0,
+      onBeatRatio: 0,
+      reactionSum: 0,
+      reactionCount: 0,
+    };
     setWordsShown(0);
     setWordsHit(0);
     setWordsMissed(0);
@@ -341,6 +373,10 @@ export default function FreestyleScreen({
     setWordsHit((n) => n + 1);
     setStreak((s) => s + 1);
     if (timing?.onBeat) setHitsOnBeat((n) => n + 1);
+    if (typeof timing?.reactionScore === 'number') {
+      vocalStatsRef.current.reactionSum += timing.reactionScore;
+      vocalStatsRef.current.reactionCount += 1;
+    }
     wordLogRef.current.push({
       text: wordText,
       status: timing?.onBeat ? 'perfect' : 'good',
@@ -358,6 +394,13 @@ export default function FreestyleScreen({
         playerIndex: entry.playerIndex ?? 1,
       });
     }
+  }, []);
+
+  const handleVocalOnset = useCallback((onset) => {
+    if (!onset) return;
+    vocalStatsRef.current.totalOnsets = onset.totalOnsets ?? vocalStatsRef.current.totalOnsets;
+    vocalStatsRef.current.onBeatOnsets = onset.onBeatOnsets ?? vocalStatsRef.current.onBeatOnsets;
+    vocalStatsRef.current.onBeatRatio = onset.onBeatRatio ?? vocalStatsRef.current.onBeatRatio;
   }, []);
 
   const handleWordMissed = useCallback((wordText, entry) => {
@@ -508,6 +551,7 @@ export default function FreestyleScreen({
           bar1Offset={bar1Offset}
           audio={player.audio}
           bpm={beat?.bpm ?? 0}
+          micStream={recorder.stream}
           onWordShown={handleWordShown}
           onWordHit={handleWordHit}
           onWordMissed={handleWordMissed}
@@ -515,6 +559,7 @@ export default function FreestyleScreen({
           onIntroComplete={handleIntroComplete}
           onActivePlayerChange={setActivePlayer}
           onSpeechStatusChange={handleSpeechStatusChange}
+          onVocalOnset={handleVocalOnset}
         />
 
         {/* Bottom sunset progress bar */}
@@ -579,6 +624,10 @@ export default function FreestyleScreen({
           actions={[]}
           tone="warn"
         />
+      ) : !voiceCompat.speechSupported ? (
+        <div className="rounded-xl border border-warning/40 bg-warning/[0.06] px-3.5 py-2.5 text-xs leading-relaxed text-warning">
+          💡 {t('stage.chromeEdgeNotice')}
+        </div>
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">

@@ -121,12 +121,12 @@ export function getBeatById(id, extraBeats = []) {
   return [...extraBeats, ...BEATS].find((b) => b.id === id) ?? null;
 }
 
-/** Reads a localised beat field, falling back to English. */
-export function beatText(beat, field, locale) {
+/** Reads a localised beat field (Vietnamese default). */
+export function beatText(beat, field, locale = 'vi') {
   if (!beat) return '';
   const value = beat[field];
   if (value && typeof value === 'object') {
-    return value[locale] ?? value.en ?? '';
+    return value[locale] ?? value.vi ?? '';
   }
   return value ?? '';
 }

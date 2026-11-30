@@ -1,18 +1,14 @@
 /**
- * Hype Meter scoring.
+ * Hype Meter & Client-Side Voice + Beat-Alignment Scoring.
  *
- * The score is deterministic and derived only from things we actually measured
- * during the session — duration freestyled, how many prompt words were shown,
- * how many of those the performer was still on when they landed, and whether
- * the session ran to completion.
+ * Combines:
+ *  - Voice keyword hit ratio + fast-reaction bonus (Web Speech API)
+ *  - Real-time vocal onset beat alignment % (Web Audio API RMS vs BPM grid <= 85ms)
+ *  - Fallback beat-only mode when SpeechRecognition is unavailable (e.g. Firefox)
+ *
+ * Preserves full backward compatibility with legacy duration/hit/timing calls.
  */
 
-/**
- * Tiers, lowest to highest. `min` is the inclusive lower bound of the score.
- *
- * `key` identifies the tier for translation; the English `label`/`blurb` are
- * the fallbacks used by the scoring logic and by non-UI consumers.
- */
 export const HYPE_TIERS = [
   { min: 0, key: 'warmingUp', label: 'Warming Up', blurb: 'The room is still quiet. Run it back.' },
   { min: 25, key: 'gettingWarm', label: 'Getting Warm', blurb: 'You found the pocket. Keep pushing.' },
@@ -30,8 +26,7 @@ export function getHypeTier(score) {
 }
 
 /**
- * The point budget. These add up to exactly 100, so a flawless run scores
- * 100 and the clamp at the end never actually has to bite.
+ * The legacy point budget (adds up to exactly 100).
  */
 export const SCORE_WEIGHTS = {
   duration: 40, // how much of the allotted time was used
@@ -43,19 +38,55 @@ export const SCORE_WEIGHTS = {
 
 /**
  * The highest score a practice run can reach.
- *
- * Practice mode has no recording to go back and listen to, so it cannot earn
- * the top tier. The `legend` tier starts at 82, so 81 keeps it just below.
  */
 export const PRACTICE_SCORE_CAP = 81;
+
+/**
+ * Voice + Beat-Alignment composite score (0..100):
+ *  - Full voice mode (Chrome/Edge):
+ *      55% keyword hit rate via Web Speech API
+ *    + 10% fast-reaction bonus (spoken promptly around target beat)
+ *    + 35% real-time vocal beat alignment % (Web Audio RMS onsets <= 85ms)
+ *  - Beat-only fallback mode (Firefox / no Web Speech API):
+ *      75% real-time vocal beat alignment %
+ *    + 25% vocal activity / round completion
+ */
+export function computeVoiceCompositeScore({
+  wordsShown = 0,
+  wordsHit = 0,
+  reactionBonusRatio = 0,
+  onBeatRatio = 0,
+  vocalOnsets = 0,
+  speechSupported = true,
+  durationRatio = 1,
+}) {
+  const safeHitRatio = wordsShown > 0 ? Math.max(0, Math.min(1, wordsHit / wordsShown)) : 0;
+  const safeReaction = Math.max(0, Math.min(1, reactionBonusRatio || 0));
+  const safeOnBeat = Math.max(0, Math.min(1, onBeatRatio || 0));
+  const safeDur = Math.max(0, Math.min(1, durationRatio || 0));
+
+  if (!speechSupported) {
+    // Beat-only fallback (Firefox / webview without SpeechRecognition)
+    const activityRatio = Math.min(1, vocalOnsets / Math.max(4, wordsShown || 8));
+    const rawFallback = safeOnBeat * 75 + activityRatio * safeDur * 25;
+    return Math.max(0, Math.min(100, Math.round(rawFallback)));
+  }
+
+  const rawVoice = safeHitRatio * 55 + safeReaction * 10 + safeOnBeat * 35;
+  return Math.max(0, Math.min(100, Math.round(rawVoice)));
+}
 
 /**
  * @param {object} params
  * @param {number} params.durationSeconds  How long the performer actually freestyled.
  * @param {number} params.targetSeconds     The session length they chose.
  * @param {number} params.wordsShown        How many prompt words appeared.
- * @param {number} params.wordsHit          How many of those were reacted to on time.
- * @param {number} [params.timingRatio]     What share of those hits landed on the beat (0..1).
+ * @param {number} params.wordsHit          How many of those were caught via voice.
+ * @param {number} [params.timingRatio]     What share of hits / vocal onsets landed on beat (0..1).
+ * @param {number} [params.reactionBonusRatio] Average fast-reaction score for spoken hits (0..1).
+ * @param {number} [params.vocalOnsets]     Total vocal onsets detected by Web Audio API.
+ * @param {boolean} [params.voiceScored]    True when scored by the live voice + Web Audio engine.
+ * @param {boolean} [params.speechSupported] True when Web Speech API was active.
  * @param {boolean} params.completed        True if the session ran to the end.
  * @param {boolean} params.practiceMode     True if no recording was captured.
  */
@@ -65,33 +96,42 @@ export function computeHypeScore({
   wordsShown,
   wordsHit,
   timingRatio = 0,
+  reactionBonusRatio = 0,
+  vocalOnsets = 0,
+  voiceScored = false,
+  speechSupported = true,
   completed,
   practiceMode = false,
 }) {
   const safeTarget = Math.max(1, targetSeconds);
   const safeDuration = Math.max(0, durationSeconds);
-
-  // How much of the allotted time was actually used (max 100%).
   const durationRatio = Math.min(1, safeDuration / safeTarget);
-
-  // How many of the shown words got a reaction (max 100%).
   const hitRatio = wordsShown > 0 ? Math.min(1, wordsHit / wordsShown) : 0;
-
-  // How many of those hits landed on the beat (max 100%).
   const safeTimingRatio = Math.max(0, Math.min(1, timingRatio || 0));
 
-  const raw =
-    durationRatio * SCORE_WEIGHTS.duration +
-    hitRatio * SCORE_WEIGHTS.hits +
-    safeTimingRatio * SCORE_WEIGHTS.timing +
-    (completed ? SCORE_WEIGHTS.completion : 0) +
-    (practiceMode ? 0 : SCORE_WEIGHTS.recording);
+  let score;
 
-  let score = Math.round(raw);
+  if (voiceScored) {
+    score = computeVoiceCompositeScore({
+      wordsShown,
+      wordsHit,
+      reactionBonusRatio,
+      onBeatRatio: safeTimingRatio,
+      vocalOnsets,
+      speechSupported,
+      durationRatio,
+    });
+  } else {
+    const raw =
+      durationRatio * SCORE_WEIGHTS.duration +
+      hitRatio * SCORE_WEIGHTS.hits +
+      safeTimingRatio * SCORE_WEIGHTS.timing +
+      (completed ? SCORE_WEIGHTS.completion : 0) +
+      (practiceMode ? 0 : SCORE_WEIGHTS.recording);
+    score = Math.round(raw);
+  }
 
-  // Practice runs cannot reach the top tier.
   if (practiceMode) score = Math.min(score, PRACTICE_SCORE_CAP);
-
   score = Math.max(0, Math.min(100, score));
 
   return {
@@ -113,8 +153,6 @@ export function buildSharePayload(result) {
     t: result.wordsShown,
     b: result.beatId ?? '',
     c: result.completed ? 1 : 0,
-    // How many of the hits landed on the beat. Older links lack this key,
-    // so it is optional on the way back in.
     p: result.perfectHits ?? 0,
   };
 }
@@ -122,7 +160,6 @@ export function buildSharePayload(result) {
 /** Compact, URL-safe encoding of a share payload. */
 export function encodeSharePayload(payload) {
   const json = JSON.stringify(payload);
-  // btoa is latin1-only; encodeURIComponent + unescape handles the unicode case.
   return btoa(unescape(encodeURIComponent(json)))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')

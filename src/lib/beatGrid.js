@@ -59,6 +59,29 @@ export function offsetFromNearestBeat(time, bpm) {
 }
 
 /**
+ * How far `vocalOnsetTime` sits from the nearest beat OR half-beat (1, 1.5, 2,
+ * 2.5, 3, 3.5, 4, 4.5...), in absolute milliseconds.
+ *
+ * Used by the real-time Web Audio API vocal onset analyzer: any delta <= 85ms
+ * counts as On-beat.
+ */
+export const VOCAL_ON_BEAT_MS = 85;
+
+export function deltaFromNearestBeatGridMs(time, bpm) {
+  const spb = secondsPerBeat(bpm);
+  if (!spb || !Number.isFinite(time) || time < 0) return Infinity;
+
+  const halfBeatSec = spb / 2;
+  const gridSteps = time / halfBeatSec;
+  const nearestStep = Math.round(gridSteps);
+  return Math.abs(gridSteps - nearestStep) * halfBeatSec * 1000;
+}
+
+export function isVocalOnBeat(time, bpm, thresholdMs = VOCAL_ON_BEAT_MS) {
+  return deltaFromNearestBeatGridMs(time, bpm) <= thresholdMs;
+}
+
+/**
  * The nearest whole number of beats to `seconds`.
  *
  * Always at least 1, so a beat count is never zero.

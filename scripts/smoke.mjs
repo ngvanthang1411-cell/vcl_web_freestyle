@@ -41,7 +41,7 @@ async function check(label, modulePath, exportName, props, expectations) {
     const html = renderToString(
       React.createElement(
         LanguageProvider,
-        { initialLocale: 'en' },
+        { initialLocale: 'vi' },
         React.createElement(Component, props),
       ),
     );
@@ -138,8 +138,7 @@ await check(
   '/src/screens/LandingScreen.jsx',
   'default',
   { onStart: () => {}, onOpenBeats: () => {}, beatCount: 6, supported: true },
-  // The landing screen is a title, one line of copy and a single action.
-  ['You Got', 'Bars?', 'Start Freestyle'],
+  ['You Got', 'Bars?', 'Bắt đầu Freestyle'],
 );
 
 await check(
@@ -154,9 +153,7 @@ await check(
     onRandomize: () => {},
     onBack: () => {},
   },
-  // The preview control is an icon button now, so assert its accessible label
-  // rather than visible text.
-  ['Neon Nightrun', '92 BPM', 'Play preview of Neon Nightrun', 'Select', 'Random beat'],
+  ['Neon Nightrun', '92 BPM', 'Nghe thử Neon Nightrun', 'Chọn', 'Beat ngẫu nhiên'],
 );
 
 await check(
@@ -173,8 +170,7 @@ await check(
     onExit: () => {},
     unsupported: null,
   },
-  // The screen leads with the mic badge, so the title text is gone.
-  ['On the mic', 'Neon Nightrun', '92 BPM', 'Start session', 'Word interval', 'Session progress'],
+  ['Đang cầm mic', 'Neon Nightrun', '92 BPM', 'Bắt đầu', 'Khoảng cách giữa các từ', 'Tiến độ buổi rap'],
 );
 
 await check(
@@ -182,7 +178,7 @@ await check(
   '/src/screens/ResultsScreen.jsx',
   'default',
   { result, onRestart: () => {}, onChangeBeat: () => {} },
-  ['Your', 'take', 'Download audio', 'Copy share link'],
+  ['Bản rap', 'của bạn', 'Tải âm thanh', 'Sao chép link chia sẻ'],
 );
 
 await check(
@@ -190,7 +186,7 @@ await check(
   '/src/components/HypeMeter.jsx',
   'default',
   { score: 88 },
-  ['OUT OF 100', 'Legend'],
+  ['TRÊN 100', 'Huyền thoại'],
 );
 
 await check(
@@ -206,10 +202,7 @@ await check(
     onWordHit: () => {},
     onWordMissed: () => {},
   },
-  // The generator is now the lime word card plus the orange queue. Neither
-  // carries a visible label — the colour does that work — so assert on the
-  // idle hint instead.
-  ['The challenge starts when the beat does.'],
+  ['Thử thách bắt đầu khi beat cất lên.'],
 );
 
 await check(
@@ -217,7 +210,7 @@ await check(
   '/src/components/BeatPlayer.jsx',
   'default',
   { beat, player: mockPlayer, showSeek: true },
-  ['Neon Nightrun', '92 BPM', 'Play'],
+  ['Neon Nightrun', '92 BPM', 'Phát'],
 );
 
 await check(
@@ -225,7 +218,7 @@ await check(
   '/src/App.jsx',
   'default',
   {},
-  ['You Got', 'Bars?', 'Start Freestyle'],
+  ['You Got', 'Bars?', 'Bắt đầu Freestyle'],
 );
 
 /* -------------------------------------------------- Vietnamese rendering */

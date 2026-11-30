@@ -1,69 +1,36 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo } from 'react';
 import { DEFAULT_LOCALE, LANGUAGES, translations } from './translations';
-
-const STORAGE_KEY = 'ygb:locale';
 
 const LanguageContext = createContext(null);
 
-/** Picks the best starting locale: saved choice, then browser language. */
-function detectLocale() {
-  if (typeof window === 'undefined') return DEFAULT_LOCALE;
+export function LanguageProvider({ children }) {
+  const locale = DEFAULT_LOCALE;
 
-  try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved && translations[saved]) return saved;
-  } catch {
-    /* storage unavailable (private mode) */
-  }
-
-  const nav = window.navigator?.language || '';
-  if (nav.toLowerCase().startsWith('vi')) return 'vi';
-
-  return DEFAULT_LOCALE;
-}
-
-export function LanguageProvider({ children, initialLocale }) {
-  const [locale, setLocaleState] = useState(
-    () => (initialLocale && translations[initialLocale] ? initialLocale : detectLocale()),
-  );
-
-  // Persist the choice.
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, locale);
-    } catch {
-      /* storage unavailable — the choice just will not persist */
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = 'vi';
     }
-    // Keep the document language in sync for screen readers.
-    document.documentElement.lang = locale;
-  }, [locale]);
+  }, []);
 
-  const setLocale = useCallback((next) => {
-    if (translations[next]) setLocaleState(next);
+  const setLocale = useCallback(() => {
+    // Vietnamese-only app
   }, []);
 
   /**
-   * Translates a key.
-   * @param {string} key        Dotted translation key.
-   * @param {object} [vars]    Values for {placeholder} interpolation.
+   * Translates a key using the Vietnamese dictionary.
+   * @param {string} key     Dotted translation key.
+   * @param {object} [vars]  Values for {placeholder} interpolation.
    */
-  const t = useCallback(
-    (key, vars) => {
-      const dict = translations[locale] || translations[DEFAULT_LOCALE];
-      let value = dict[key];
-      if (value === undefined) {
-        // Fall back to English rather than showing a raw key.
-        value = translations[DEFAULT_LOCALE][key];
-      }
-      if (value === undefined) return key;
+  const t = useCallback((key, vars) => {
+    const dict = translations[DEFAULT_LOCALE];
+    const value = dict?.[key];
+    if (value === undefined) return key;
 
-      if (!vars) return value;
-      return value.replace(/\{(\w+)\}/g, (match, name) =>
-        vars[name] !== undefined ? String(vars[name]) : match,
-      );
-    },
-    [locale],
-  );
+    if (!vars) return value;
+    return value.replace(/\{(\w+)\}/g, (match, name) =>
+      vars[name] !== undefined ? String(vars[name]) : match,
+    );
+  }, []);
 
   const value = useMemo(
     () => ({

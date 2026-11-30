@@ -182,7 +182,7 @@ const WordCarousel = memo(function WordCarousel({
           el.style.transform = `translate3d(0, ${pose.y.toFixed(2)}px, 0) scale(${finalScale.toFixed(4)})`;
           el.style.opacity = pose.opacity.toFixed(3);
           el.style.zIndex = String(zIndex);
-          el.style.pointerEvents = isLive ? 'auto' : 'none';
+          el.style.pointerEvents = 'none';
           continue;
         }
 
@@ -282,19 +282,6 @@ const WordCarousel = memo(function WordCarousel({
               transform: `translate3d(0, ${initSlot.y}px, 0) scale(${initSlot.scale})`,
               opacity: initSlot.opacity,
             }}
-            onClick={isHead ? () => onHit?.() : undefined}
-            onKeyDown={
-              isHead
-                ? (event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      onHit?.();
-                    }
-                  }
-                : undefined
-            }
-            role={isHead ? 'button' : undefined}
-            tabIndex={isHead ? 0 : -1}
             aria-live={isHead ? 'polite' : undefined}
             aria-label={isHead ? t('words.aria', { word: entry.text }) : undefined}
           >

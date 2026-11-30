@@ -6,13 +6,10 @@ import WordCarousel from './WordCarousel';
 import WordPop from './WordPop';
 import { DEFAULT_WORD } from '../data/words';
 import { useLanguage } from '../i18n/LanguageContext';
-import {
-  TIMING,
-  judgeOffset,
-  offsetFromNearestBeat,
-} from '../lib/beatGrid';
+import { TIMING, VOCAL_ON_BEAT_MS, deltaFromNearestBeatGridMs } from '../lib/beatGrid';
 import { generateRoundWordPlan } from '../lib/rhymeEngine';
-import { createSpeechTracker, doesTranscriptMatchWord } from '../lib/speechMatcher';
+import { createSpeechTracker, matchTranscriptWord } from '../lib/speechMatcher';
+import { createVocalBeatAnalyzer } from '../lib/vocalBeatAnalyzer';
 import { SPRING_BOUNCY } from '../lib/motion';
 
 /**
@@ -28,16 +25,17 @@ const IDLE_PREVIEW_WORD = {
 };
 
 /**
- * Beat-Locked VCL Rhyme Engine + Live Vietnamese Speech Recognizer + Battle Turn Cues.
+ * Beat-Locked VCL Rhyme Engine + 100% Client-Side Voice & Vocal-Beat Scorer.
  *
- * Implements Spec Sections 2, 3, and 6:
- *  - Draws words from Kho vần VCL v0 (OK only, matching difficulty, paired 2 bars
- *    per rhyme nest, no duplicate final syllables in a pair, no repeats in a round).
- *  - Drops on Beat 4 (flow = 'beat4') or Beats 2 & 4 (flow = 'beat24').
- *  - Shows upcoming words dimmed 1 bar early and lights them up / explodes at target beat.
- *  - Listens via Web Speech API (vi-VN / en-US) and scores a hit whenever the player
- *    speaks the target word within [hitBeat - 1, hitBeat + 1] (plus manual tap/Space fallback).
- *  - In Battle mode: alternates every 2 bars and shows "Đến lượt @tên" 1 bar before switch.
+ * Replaces manual Spacebar scoring completely with:
+ *  1. Web Speech API (`vi-VN`, `continuous: true`, `interimResults: true`) with
+ *     2-tier Vietnamese Fuzzy Match (accented + unaccented) checked immediately
+ *     on interim results + auto-restart in `onend`.
+ *  2. Web Audio API (`AudioContext -> AnalyserNode` RMS onset detector) running
+ *     at 0ms latency in `requestAnimationFrame`, comparing every vocal onset
+ *     against the BPM Beat Grid (`delta <= 85ms` = On-beat).
+ *  3. Beat-only fallback on browsers without SpeechRecognition (e.g. Firefox),
+ *     plus complete cleanup of recognition, AudioContext, and MediaStreamTracks.
  */
 const WordGenerator = memo(function WordGenerator({
   running,
@@ -49,11 +47,12 @@ const WordGenerator = memo(function WordGenerator({
   flow = 'beat4',
   countIn = true,
   battleMode = false,
-  player1Name = 'Player 1',
-  player2Name = 'Player 2',
+  player1Name = 'Người chơi 1',
+  player2Name = 'Người chơi 2',
   bar1Offset = 0,
   audio = null,
   bpm = 0,
+  micStream = null,
   onWordShown,
   onWordHit,
   onWordMissed,
@@ -61,6 +60,7 @@ const WordGenerator = memo(function WordGenerator({
   onIntroComplete,
   onActivePlayerChange,
   onSpeechStatusChange,
+  onVocalOnset,
 }) {
   const { locale, t } = useLanguage();
   const [upcoming, setUpcoming] = useState([]);
@@ -71,21 +71,26 @@ const WordGenerator = memo(function WordGenerator({
   const [sweepKey, setSweepKey] = useState(0);
   const [currentNest, setCurrentNest] = useState('');
   const [speechStatus, setSpeechStatus] = useState('idle'); // idle | listening | unsupported | denied | error
+  const [micBeatStatus, setMicBeatStatus] = useState('idle'); // idle | active | unsupported | denied | error
+  const [onBeatPct, setOnBeatPct] = useState(null);
   const [liveTranscript, setLiveTranscript] = useState('');
-  const [turnBanner, setTurnBanner] = useState(null); // string | null
+  const [turnBanner, setTurnBanner] = useState(null);
 
   const introBeats = countIn ? INTRO_BEATS : 0;
   const effectiveBpm = bpm > 0 ? bpm : 120;
   const intervalBeats = flow === 'beat24' ? 2 : 4;
 
-  const planRef = useRef([]); // full pre-generated round plan
-  const cursorRef = useRef(0); // next unexploded index in planRef
+  const planRef = useRef([]);
+  const cursorRef = useRef(0);
   const explodedIdsRef = useRef(new Set());
-  const pendingMissChecksRef = useRef([]); // exploded words waiting for +1 beat window to close
+  const pendingMissChecksRef = useRef([]);
   const introDoneRef = useRef(false);
   const lastIntroBeatRef = useRef(-1);
   const lastActivePlayerRef = useRef(1);
   const lastTurnBannerRef = useRef(null);
+  const lastVocalOnsetRef = useRef({ onBeat: false, deltaMs: Infinity, wallMs: 0 });
+  const micStreamRef = useRef(micStream);
+  micStreamRef.current = micStream;
 
   const frontCardRef = useRef(null);
   const logoRef = useRef(null);
@@ -115,6 +120,8 @@ const WordGenerator = memo(function WordGenerator({
   onActivePlayerChangeRef.current = onActivePlayerChange;
   const onSpeechStatusChangeRef = useRef(onSpeechStatusChange);
   onSpeechStatusChangeRef.current = onSpeechStatusChange;
+  const onVocalOnsetRef = useRef(onVocalOnset);
+  onVocalOnsetRef.current = onVocalOnset;
 
   const syncVisibleQueue = useCallback(() => {
     const slice = planRef.current.slice(cursorRef.current, cursorRef.current + 4);
@@ -144,10 +151,12 @@ const WordGenerator = memo(function WordGenerator({
     lastIntroBeatRef.current = -1;
     lastActivePlayerRef.current = 1;
     lastTurnBannerRef.current = null;
+    lastVocalOnsetRef.current = { onBeat: false, deltaMs: Infinity, wallMs: 0 };
     setFlash(null);
     setPop(null);
     setBursts([]);
     setLiveTranscript('');
+    setOnBeatPct(null);
     setTurnBanner(null);
     beatClockRef.current = {
       currentBeat: 0,
@@ -173,19 +182,24 @@ const WordGenerator = memo(function WordGenerator({
     setBursts((prev) => prev.filter((item) => item.id !== burstId));
   }, []);
 
-  // Mark a target word as hit (either by Web Speech API or manual Space/click)
+  // Score a keyword hit triggered strictly by real-time voice recognition
   const markWordAsHit = useCallback(
-    (target, { heardText = '', viaSpeech = false } = {}) => {
+    (target, { heardText = '', matchTier = 1 } = {}) => {
       if (!target || target.hit) return;
       target.hit = true;
       target.heardText = heardText || target.text;
 
-      let judgement = TIMING.PERFECT;
-      let offsetMs = 0;
-      if (!viaSpeech && effectiveBpm) {
-        offsetMs = offsetFromNearestBeat(beatClockRef.current.audioTime, effectiveBpm);
-        judgement = judgeOffset(offsetMs);
-      }
+      const currentBeat = beatClockRef.current.currentBeat;
+      const beatDiff = Math.abs(currentBeat - target.hitBeat);
+      // Fast-reaction bonus (1.0 when caught right on/before target beat, tapers over ±1.2 beats)
+      const reactionScore = Number(Math.max(0.2, Math.min(1, 1 - beatDiff / 1.4)).toFixed(2));
+
+      // Combine real-time Web Audio vocal onset alignment with beat grid
+      const recentOnset = lastVocalOnsetRef.current;
+      const onsetFresh = performance.now() - recentOnset.wallMs <= 450;
+      const gridDeltaMs = deltaFromNearestBeatGridMs(beatClockRef.current.audioTime, effectiveBpm);
+      const onBeat = onsetFresh ? recentOnset.onBeat : gridDeltaMs <= VOCAL_ON_BEAT_MS;
+      const judgement = onBeat ? TIMING.PERFECT : TIMING.GOOD;
 
       let origin = { x: 0, y: 0 };
       const anchorEl = targetBoxRef.current || frontCardRef.current;
@@ -194,22 +208,20 @@ const WordGenerator = memo(function WordGenerator({
         origin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
       }
 
-      if (viaSpeech || judgement === TIMING.PERFECT || judgement === TIMING.GOOD) {
-        setPop({
-          ...origin,
-          strength: viaSpeech ? TIMING.PERFECT : judgement,
-          key: `${Date.now()}-${target.id}`,
-        });
-        setFlash(viaSpeech ? TIMING.PERFECT : judgement);
-        onStageBurstRef.current?.();
-      } else {
-        setFlash('miss');
-      }
+      setPop({
+        ...origin,
+        strength: judgement,
+        key: `${Date.now()}-${target.id}`,
+      });
+      setFlash(judgement);
+      onStageBurstRef.current?.();
 
       onWordHitRef.current?.(target.text, {
-        onBeat: viaSpeech || judgement === TIMING.PERFECT,
-        offsetMs,
-        judgement: viaSpeech ? TIMING.PERFECT : judgement,
+        onBeat,
+        offsetMs: onsetFresh ? recentOnset.deltaMs : Math.round(gridDeltaMs),
+        judgement,
+        reactionScore,
+        matchTier,
         heardText: target.heardText,
         wordEntry: target,
       });
@@ -217,16 +229,15 @@ const WordGenerator = memo(function WordGenerator({
     [effectiveBpm],
   );
 
-  // Web Speech API tracker (runs only while live stage is active)
+  // 1) Web Speech API tracker (runs on interimResults with 2-tier Vietnamese Fuzzy Match)
   useEffect(() => {
     if (!running || typeof window === 'undefined') {
       setSpeechStatus('idle');
       return undefined;
     }
 
-    const lang = locale === 'vi' ? 'vi-VN' : 'en-US';
     const tracker = createSpeechTracker({
-      lang,
+      lang: 'vi-VN',
       onStatusChange: (status) => {
         setSpeechStatus(status);
         onSpeechStatusChangeRef.current?.(status);
@@ -235,12 +246,13 @@ const WordGenerator = memo(function WordGenerator({
         setLiveTranscript(text.slice(-48));
         const currentBeat = beatClockRef.current.currentBeat;
 
-        // Spec Section 3: Match any unhit word within [hitBeat - 1, hitBeat + 1]
+        // Check unhit words within active voice window [hitBeat - 1.25, hitBeat + 1.25]
         for (const candidate of planRef.current) {
           if (candidate.hit) continue;
-          if (currentBeat >= candidate.hitBeat - 1.1 && currentBeat <= candidate.hitBeat + 1.15) {
-            if (doesTranscriptMatchWord(text, candidate.text)) {
-              markWordAsHit(candidate, { heardText: text, viaSpeech: true });
+          if (currentBeat >= candidate.hitBeat - 1.25 && currentBeat <= candidate.hitBeat + 1.25) {
+            const { matched, tier } = matchTranscriptWord(text, candidate.text);
+            if (matched) {
+              markWordAsHit(candidate, { heardText: text, matchTier: tier });
               break;
             }
           }
@@ -254,6 +266,43 @@ const WordGenerator = memo(function WordGenerator({
     };
   }, [running, locale, markWordAsHit]);
 
+  // 2) Web Audio API real-time vocal onset analyzer (0ms latency RMS vs 85ms BPM grid)
+  useEffect(() => {
+    if (!running || typeof window === 'undefined') {
+      setMicBeatStatus('idle');
+      return undefined;
+    }
+
+    const analyzer = createVocalBeatAnalyzer({
+      bpm: effectiveBpm,
+      bar1Offset,
+      getAudioTime: () =>
+        audio && typeof audio.elapsedTime === 'number'
+          ? audio.elapsedTime
+          : audio && typeof audio.currentTime === 'number'
+            ? audio.currentTime
+            : beatClockRef.current.audioTime,
+      isScoringWindowActive: () => beatClockRef.current.currentBeat >= Math.max(0, introBeats - 1),
+      onStatusChange: (status) => {
+        setMicBeatStatus(status);
+      },
+      onOnset: (onset) => {
+        lastVocalOnsetRef.current = {
+          onBeat: onset.onBeat,
+          deltaMs: onset.deltaMs ?? Infinity,
+          wallMs: performance.now(),
+        };
+        setOnBeatPct(Math.round((onset.onBeatRatio || 0) * 100));
+        onVocalOnsetRef.current?.(onset);
+      },
+    });
+
+    analyzer.start(micStreamRef.current);
+    return () => {
+      analyzer.stop();
+    };
+  }, [running, effectiveBpm, bar1Offset, introBeats, audio]);
+
   // Explode arriving word strictly once at `currentBeat >= word.hitBeat`
   const triggerWordExplosion = useCallback(
     (wordEntry) => {
@@ -263,7 +312,6 @@ const WordGenerator = memo(function WordGenerator({
       cursorRef.current += 1;
       syncVisibleQueue();
 
-      // Track for +1 beat post-target speech window before finalizing miss
       pendingMissChecksRef.current.push(wordEntry);
 
       setBursts((prev) => [
@@ -280,7 +328,7 @@ const WordGenerator = memo(function WordGenerator({
     [syncVisibleQueue],
   );
 
-  // Master 60/120fps rAF Beat Engine
+  // Master 60/120fps rAF Beat Engine (zero Spacebar listeners!)
   useEffect(() => {
     if (!running || typeof window === 'undefined') {
       if (logoRef.current) logoRef.current.style.transform = '';
@@ -339,7 +387,6 @@ const WordGenerator = memo(function WordGenerator({
             lastActivePlayerRef.current = activePlayer;
             onActivePlayerChangeRef.current?.(activePlayer);
           }
-          // Spec Section 6: "1 bar trước khi đổi lượt, màn hình báo 'Đến lượt @tên'"
           const isWarningBar = currentBar % 2 === 1 && currentBar + 1 < bars;
           const nextPlayerName = activePlayer === 1 ? player2Name : player1Name;
           const bannerText = isWarningBar ? nextPlayerName : null;
@@ -356,12 +403,12 @@ const WordGenerator = memo(function WordGenerator({
         triggerWordExplosion(head);
       }
 
-      // 4) Finalize missed words once their +1 beat grace window passes
+      // 4) Finalize missed words once their +1.25 beat speech window closes
       if (pendingMissChecksRef.current.length > 0) {
         const remaining = [];
         for (const item of pendingMissChecksRef.current) {
           if (item.hit) continue;
-          if (currentBeat > item.hitBeat + 1.15) {
+          if (currentBeat > item.hitBeat + 1.25) {
             onWordMissedRef.current?.(item.text, item);
           } else {
             remaining.push(item);
@@ -412,7 +459,6 @@ const WordGenerator = memo(function WordGenerator({
     raf = requestAnimationFrame(tick);
     return () => {
       if (raf) cancelAnimationFrame(raf);
-      // Flush any still-pending unhit words when stopping
       for (const item of pendingMissChecksRef.current) {
         if (!item.hit) onWordMissedRef.current?.(item.text, item);
       }
@@ -431,45 +477,12 @@ const WordGenerator = memo(function WordGenerator({
     triggerWordExplosion,
   ]);
 
-  /* --------------------------------------------------- manual Space/tap hit */
-
-  const registerHit = useCallback(() => {
-    const currentBeat = beatClockRef.current.currentBeat;
-    let target = null;
-
-    // Prefer an unhit word in the [hitBeat - 1, hitBeat + 1] window
-    for (const item of pendingMissChecksRef.current) {
-      if (!item.hit && currentBeat - item.hitBeat <= 1.15) {
-        target = item;
-        break;
-      }
-    }
-    if (!target && queueRef.current[0] && !queueRef.current[0].hit) {
-      target = queueRef.current[0];
-    }
-    if (!target) return;
-
-    markWordAsHit(target, { heardText: target.text, viaSpeech: false });
-  }, [markWordAsHit]);
-
-  useEffect(() => {
-    if (!running) return undefined;
-    const onKeyDown = (event) => {
-      if (event.code !== 'Space' && event.key !== ' ') return;
-      const tag = event.target?.tagName;
-      if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
-        return;
-      }
-      event.preventDefault();
-      registerHit();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [running, registerHit]);
+  const isBeatOnlyFallback =
+    (speechStatus === 'unsupported' || speechStatus === 'denied') && micBeatStatus === 'active';
 
   return (
     <div className="relative z-10 w-full">
-      {/* Centered brand logo + 4-beat visual pulse bar + Rhyme Nest / Speech pill */}
+      {/* Centered brand logo + 4-beat visual pulse bar + Rhyme Nest / Voice & Beat status */}
       <div className="flex flex-col items-center pb-1 pt-2">
         <img
           ref={logoRef}
@@ -493,7 +506,7 @@ const WordGenerator = memo(function WordGenerator({
           ))}
         </div>
 
-        {/* Rhyme nest & Live Vietnamese speech recognition status */}
+        {/* Rhyme nest, live Vietnamese Speech & Web Audio On-beat % pill */}
         {running ? (
           <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
             {currentNest ? (
@@ -506,17 +519,27 @@ const WordGenerator = memo(function WordGenerator({
               className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
                 speechStatus === 'listening'
                   ? 'border-success/50 bg-success/15 text-success'
-                  : 'border-line-strong bg-surface-raised/80 text-content-subtle'
+                  : isBeatOnlyFallback
+                    ? 'border-warning/50 bg-warning/15 text-warning'
+                    : 'border-line-strong bg-surface-raised/80 text-content-subtle'
               }`}
             >
               {speechStatus === 'listening'
                 ? liveTranscript
                   ? `🎙 “${liveTranscript}”`
                   : `🎙 ${t('stage.speechListening')}`
-                : speechStatus === 'unsupported' || speechStatus === 'denied'
-                  ? `🔇 ${t('stage.speechUnavailable')}`
-                  : `🎙 ${t('stage.speechReady')}`}
+                : isBeatOnlyFallback
+                  ? `🎚 ${t('stage.beatOnlyFallback')}`
+                  : speechStatus === 'unsupported' || speechStatus === 'denied'
+                    ? `🔇 ${t('stage.speechUnavailable')}`
+                    : `🎙 ${t('stage.speechReady')}`}
             </span>
+
+            {onBeatPct !== null ? (
+              <span className="rounded-full border border-accent/40 bg-surface-raised/85 px-2.5 py-0.5 font-mono text-[10px] font-bold text-accent-lighter tnum">
+                ⚡ {t('stage.onBeatLive', { pct: onBeatPct })}
+              </span>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -542,12 +565,8 @@ const WordGenerator = memo(function WordGenerator({
       <div className="stage-highway">
         <div
           ref={targetBoxRef}
-          onClick={running ? registerHit : undefined}
           className={`stage-target-box ${bursts.length > 0 && running ? 'is-landing' : ''}`}
-          style={{
-            pointerEvents: running ? 'auto' : 'none',
-            cursor: running ? 'pointer' : 'default',
-          }}
+          style={{ pointerEvents: 'none' }}
         >
           <span
             key={`sweep-${sweepKey}`}
@@ -572,14 +591,17 @@ const WordGenerator = memo(function WordGenerator({
           running={running}
           intervalBeats={intervalBeats}
           beatClockRef={beatClockRef}
-          onHit={registerHit}
           hitFlash={flash}
           frontRef={frontCardRef}
         />
       </div>
 
       <p className="mt-2 px-4 text-center text-[11px] leading-relaxed text-content-subtle">
-        {running ? t('words.pressHint') : t('words.idleHint')}
+        {running
+          ? isBeatOnlyFallback
+            ? t('stage.browserFallbackHint')
+            : t('words.pressHint')
+          : t('words.idleHint')}
       </p>
 
       {pop ? <WordPop origin={pop} strength={pop.strength} popKey={pop.key} /> : null}

@@ -1,5 +1,4 @@
 import { motion } from 'framer-motion';
-import LanguageSwitcher from './LanguageSwitcher';
 import { SPRING_SNAPPY } from '../lib/motion';
 import { useT } from '../i18n/LanguageContext';
 
@@ -76,8 +75,6 @@ export default function AppShell({
               </span>
             </motion.button>
           ) : null}
-
-          <LanguageSwitcher />
 
           <motion.button
             type="button"

@@ -180,7 +180,14 @@ export function useMediaRecorder({ video = false } = {}) {
         urlRef.current = url;
         setPreviewUrl(url);
       }
-      setState((current) => (current === 'recording' ? 'ready' : current));
+
+      // Immediately stop every MediaStreamTrack once the recording ends so the
+      // browser tab's microphone/camera indicator turns off right away.
+      stopStream(streamRef.current);
+      streamRef.current = null;
+      recorderRef.current = null;
+      setStream(null);
+      setState('idle');
 
       const resolver = stopResolveRef.current;
       stopResolveRef.current = null;

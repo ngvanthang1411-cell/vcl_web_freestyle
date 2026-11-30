@@ -430,7 +430,7 @@ export default function AuthModal({ open, user, onClose, onAuthChange }) {
                     type={isGoogle ? 'email' : 'text'}
                     value={socialEmail}
                     onChange={(e) => setSocialEmail(e.target.value)}
-                    placeholder={isGoogle ? 'tenban@gmail.com' : 'Facebook name / email'}
+                    placeholder={isGoogle ? 'tenban@gmail.com' : 'Email hoặc tên Facebook'}
                     className="input"
                     required
                   />
