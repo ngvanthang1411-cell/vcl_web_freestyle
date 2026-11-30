@@ -593,7 +593,7 @@ export default function FreestyleScreen({
           </div>
           {liveStage ? (
             <p className="mt-4 text-center text-[10px] font-semibold uppercase tracking-[0.22em] text-content-subtle/70">
-              VCL FREESTYLE · YOU GOT BARS?
+              VCL FREESTYLE · Chiến Khu Vần
             </p>
           ) : null}
         </div>

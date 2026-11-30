@@ -138,7 +138,7 @@ await check(
   '/src/screens/LandingScreen.jsx',
   'default',
   { onStart: () => {}, onOpenBeats: () => {}, beatCount: 6, supported: true },
-  ['You Got', 'Bars?', 'Bắt đầu Freestyle'],
+  ['Chiến Khu', 'Vần', 'Bắt đầu Freestyle'],
 );
 
 await check(
@@ -218,7 +218,7 @@ await check(
   '/src/App.jsx',
   'default',
   {},
-  ['You Got', 'Bars?', 'Bắt đầu Freestyle'],
+  ['Chiến Khu', 'Vần', 'Bắt đầu Freestyle'],
 );
 
 /* -------------------------------------------------- Vietnamese rendering */

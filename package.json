@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "You Got Bars? — a browser freestyle rap challenge. React + Vite + Tailwind, fully client-side.",
+  "description": "Chiến Khu Vần — a browser freestyle rap challenge. React + Vite + Tailwind, fully client-side.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

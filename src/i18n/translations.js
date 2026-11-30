@@ -12,10 +12,10 @@ export const DEFAULT_LOCALE = 'vi';
 
 export const translations = {
   vi: {
-    'app.title': 'You Got Bars?',
+    'app.title': 'Chiến Khu Vần',
 
-    'landing.titleTop': 'You Got',
-    'landing.titleBottom': 'Bars?',
+    'landing.titleTop': 'Chiến Khu',
+    'landing.titleBottom': 'Vần',
     'landing.ctaStart': 'Bắt đầu Freestyle',
     'landing.unsupported': 'Trình duyệt này không hỗ trợ ghi âm, nhưng bạn vẫn chơi được thử thách từ ở chế độ luyện tập và vẫn được chấm điểm.',
     'landing.meta': '{count} beat · Ghi âm và quay video · Chạy offline',
@@ -151,7 +151,7 @@ export const translations = {
     'home.pickBeat': 'Chọn beat',
     'home.freshBadge': '{count} beat sẵn sàng',
     'home.vibeAll': 'Tất cả',
-    'home.howTitle': 'Cách chơi You Got Bars?',
+    'home.howTitle': 'Cách chơi Chiến Khu Vần?',
     'home.step1Title': 'Chọn một beat.',
     'home.step1Body': 'Chạm vào beat bất kỳ để nghe thử ngay, hoặc để máy chọn ngẫu nhiên.',
     'home.step2Title': 'Bắt nhịp từ khóa.',

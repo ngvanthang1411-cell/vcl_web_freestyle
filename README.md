@@ -1,4 +1,4 @@
-# You Got Bars?
+# Chiến Khu Vần?
 
 A browser freestyle rap challenge. Pick a beat, hit the prompt words, record your
 bars, and get scored on the Hype Meter.
