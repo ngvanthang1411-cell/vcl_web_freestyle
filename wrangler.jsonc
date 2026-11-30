@@ -1,0 +1,17 @@
+{
+  // Cloudflare Workers Static Assets — serves the Vite build from ./dist.
+  // Rename "name" to your own worker/project name before deploying.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vcl-freestyle-web",
+  "compatibility_date": "2025-11-01",
+
+  "assets": {
+    "directory": "./dist",
+    // Serve index.html for unknown paths so deep links like /cham/<code> work.
+    "not_found_handling": "single-page-application"
+  },
+
+  "observability": {
+    "enabled": true
+  }
+}
